@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "clearbuilt.omasearch",
+  "name": "Omasearch",
+  "version": "1.0.0",
+  "author": "clearbuilt",
+  "license": "MIT",
+  "description": "Unified Alfred + Raycast-inspired search for apps, files, paths, windows, calculator, Omarchy actions, and web search",
+  "kinds": [
+    "menu",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "menu": "Omasearch.qml",
+    "barWidget": "OmasearchBarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omasearch",
+    "description": "Opens Omasearch unified search",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd"
+  }
+}
