@@ -51,6 +51,8 @@ Item {
   property var checkedResults: ({})
   property var disabledResults: ({})
   property bool guardsPending: false
+  property double guardLastCompletedAt: 0
+  readonly property int guardCacheTtlMs: 5000
 
   property var openWindows: []
   property var frecencyMap: ({})
@@ -161,7 +163,8 @@ Item {
     if (root.appLibrary) root.appLibrary.refreshIcons()
     hyprctlProc.running = false
     hyprctlProc.running = true
-    if (root.menuActions.length > 0) root.evaluateGuards()
+    if (root.menuActions.length > 0 && (Date.now() - root.guardLastCompletedAt > root.guardCacheTtlMs))
+      root.evaluateGuards()
 
     root.rebuildDisplay()
     Qt.callLater(function() { filterInput.forceActiveFocus() })
@@ -264,6 +267,7 @@ Item {
     var out = []
     for (var k in merged) out.push(merged[k])
     root.menuActions = out
+    root.guardLastCompletedAt = 0
     if (root.defaultMenuSettled && root.userMenuSettled) root.evaluateGuards()
     if (root.opened) root.rebuildDisplay()
   }
@@ -316,6 +320,7 @@ Item {
       root.whenResults = nextWhen
       root.checkedResults = nextChecked
       root.disabledResults = nextDisabled
+      root.guardLastCompletedAt = Date.now()
       if (root.opened) root.rebuildDisplay()
       if (root.guardsPending) Qt.callLater(function() { root.evaluateGuards() })
     }
@@ -396,9 +401,18 @@ Item {
         var lines = String(text || "").split("\n")
         var out = []
         for (var i = 0; i < lines.length; i++) {
-          var p = lines[i].trim()
+          var line = lines[i]
+          if (!line) continue
+          var tab = line.indexOf("\t")
+          var isDir = false
+          var p = line
+          if (tab === 1 && (line.charAt(0) === "d" || line.charAt(0) === "f")) {
+            isDir = line.charAt(0) === "d"
+            p = line.slice(2)
+          }
+          p = p.replace(/\r$/, "")
           if (!p) continue
-          out.push({ path: p, isDir: false })
+          out.push({ path: p, isDir: isDir })
           if (out.length >= 30) break
         }
         root.plocateResults = out
@@ -626,7 +640,13 @@ Item {
     if (!term || term.length < 2) return
     plocateProc.running = false
     plocateProc.mySerial = serial
-    plocateProc.command = ["plocate", "-i", "-l", "30", "--", term]
+    plocateProc.command = [
+      "bash", "-c",
+      "plocate -i -l 40 -0 -- \"$1\" | while IFS= read -r -d '' p; do " +
+      "if [ -d \"$p\" ]; then printf 'd\\t%s\\n' \"$p\"; " +
+      "elif [ -e \"$p\" ]; then printf 'f\\t%s\\n' \"$p\"; fi; done",
+      "bash", term
+    ]
     plocateProc.running = true
   }
 
@@ -648,7 +668,7 @@ Item {
         qalcProc.running = false
         qalcProc.mySerial = serial
         qalcProc.expr = q.term
-        qalcProc.command = ["qalc", "-t", q.term]
+        qalcProc.command = ["qalc", "-t", "--", q.term]
         qalcProc.running = true
       }
       if (q.mode === "calc") return
@@ -1214,7 +1234,7 @@ Item {
       root.dismiss()
     } else if (actionId === "open-path") {
       root.dismiss()
-      if (item.kind === "grep" && item.grepLine) Util.execArgv(["omarchy-launch-editor", item.path])
+      if (item.kind === "grep" && /^\d+$/.test(item.grepLine || "")) root.launchEditorAtLine(item.path, item.grepLine)
       else if (item.kind === "folder") Util.execArgv(["folio", item.path])
       else Util.execArgv(["xdg-open", item.path])
     } else if (actionId === "reveal-folio") {
@@ -1222,7 +1242,8 @@ Item {
       Util.execArgv(["folio", OmasearchSearch.parentDir(item.path)])
     } else if (actionId === "open-editor") {
       root.dismiss()
-      Util.execArgv(["omarchy-launch-editor", item.path])
+      if (item.kind === "grep" && /^\d+$/.test(item.grepLine || "")) root.launchEditorAtLine(item.path, item.grepLine)
+      else Util.execArgv(["omarchy-launch-editor", item.path])
     } else if (actionId === "open-terminal") {
       var targetDir = item.kind === "folder" ? item.path : OmasearchSearch.parentDir(item.path)
       root.dismiss()
@@ -1289,7 +1310,44 @@ Item {
     if (actions.length > 0) root.requestOrExecuteAction(actions[0].id, item)
   }
 
+  function launchEditorAtLine(filePath, lineNum) {
+    var line = String(lineNum || "")
+    if (!/^\d+$/.test(line)) {
+      Util.execArgv(["omarchy-launch-editor", filePath])
+      return
+    }
+    Util.execArgv([
+      "bash", "-c",
+      "file=\"$1\"; line=\"$2\"\n" +
+      "def=\"$HOME/.local/state/omarchy/defaults/editor\"\n" +
+      "editor=plain\n" +
+      "[ -f \"$def\" ] && IFS= read -r editor <\"$def\"\n" +
+      "[ \"$editor\" = sublime_text ] && editor=subl\n" +
+      "command -v \"$editor\" >/dev/null 2>&1 || editor=nvim\n" +
+      "base=\"${editor##*/}\"\n" +
+      "case \"$base\" in\n" +
+      "  nvim|vim|vi|nano) exec omarchy-launch-tui \"$editor\" \"+$line\" -- \"$file\" ;;\n" +
+      "  micro|hx|helix) exec omarchy-launch-tui \"$editor\" \"$file:$line\" ;;\n" +
+      "  zed|subl) exec setsid uwsm-app -- \"$editor\" \"$file:$line\" ;;\n" +
+      "  code|code-oss|codium|cursor|windsurf) exec setsid uwsm-app -- \"$editor\" --goto \"$file:$line\" ;;\n" +
+      "  emacs|emacsclient) exec setsid uwsm-app -- \"$editor\" \"+$line\" -- \"$file\" ;;\n" +
+      "  *) exec omarchy-launch-editor \"$file\" ;;\n" +
+      "esac",
+      "bash", filePath, line
+    ])
+  }
+
   function copySelectedPrimary() {
+    if (root.actionsOpen) {
+      if (root.actionIndex < 0 || root.actionIndex >= root.currentActions.length) return
+      var act = root.currentActions[root.actionIndex]
+      if (!act) return
+      var value = act.detail || act.label
+      if (!value) return
+      root.copyToClipboard(value)
+      root.dismiss()
+      return
+    }
     if (root.currentRows.length === 0) return
     var item = root.currentRows[root.selectedIndex]
     if (!item) return
@@ -1799,7 +1857,9 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: strings.t("results.emptyTitle")
+              text: root.parsedQuery.mode === "calc" && !root.parsedQuery.term
+                ? strings.t("calc.emptyTitle")
+                : strings.t("results.emptyTitle")
               color: root.foreground
               opacity: 0.78
               font.family: root.fontFamily
@@ -1811,7 +1871,9 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: strings.t("results.emptyHint")
+              text: root.parsedQuery.mode === "calc" && !root.parsedQuery.term
+                ? strings.t("calc.emptyHint")
+                : strings.t("results.emptyHint")
               color: root.foreground
               opacity: 0.52
               font.family: root.fontFamily

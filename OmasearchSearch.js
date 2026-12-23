@@ -1,9 +1,74 @@
 .pragma library
 
 function stripJsonc(raw) {
-  return String(raw || "")
-    .replace(/^\s*\/\/[^\n]*(\n|$)/gm, "")
-    .replace(/,(\s*[}\]])/g, "$1")
+  var src = String(raw || "")
+  var out = ""
+  var i = 0
+  var len = src.length
+  var inString = false
+  var escaped = false
+  while (i < len) {
+    var ch = src.charAt(i)
+    var next = i + 1 < len ? src.charAt(i + 1) : ""
+    if (inString) {
+      out += ch
+      if (escaped) {
+        escaped = false
+      } else if (ch === "\\") {
+        escaped = true
+      } else if (ch === "\"") {
+        inString = false
+      }
+      i++
+      continue
+    }
+    if (ch === "\"") {
+      inString = true
+      out += ch
+      i++
+      continue
+    }
+    if (ch === "/" && next === "/") {
+      i += 2
+      while (i < len && src.charAt(i) !== "\n") i++
+      continue
+    }
+    if (ch === "/" && next === "*") {
+      i += 2
+      while (i + 1 < len && !(src.charAt(i) === "*" && src.charAt(i + 1) === "/")) i++
+      i += 2
+      continue
+    }
+    out += ch
+    i++
+  }
+  // Remove trailing commas before } or ] outside strings
+  var cleaned = ""
+  inString = false
+  escaped = false
+  for (i = 0; i < out.length; i++) {
+    var c = out.charAt(i)
+    if (inString) {
+      cleaned += c
+      if (escaped) escaped = false
+      else if (c === "\\") escaped = true
+      else if (c === "\"") inString = false
+      continue
+    }
+    if (c === "\"") {
+      inString = true
+      cleaned += c
+      continue
+    }
+    if (c === ",") {
+      var j = i + 1
+      while (j < out.length && /\s/.test(out.charAt(j))) j++
+      var look = j < out.length ? out.charAt(j) : ""
+      if (look === "}" || look === "]") continue
+    }
+    cleaned += c
+  }
+  return cleaned
 }
 
 function parseMenuActions(raw) {
@@ -51,22 +116,38 @@ function parseMenuActions(raw) {
   return out
 }
 
-function buildGuardScript(actions) {
+function buildGuardScript(actions, workerCount) {
   if (!actions || actions.length === 0) return ""
-  var lines = []
+  var checks = []
   for (var i = 0; i < actions.length; i++) {
     var a = actions[i]
     if (!a) continue
     if (a.when) {
-      lines.push("if (" + a.when + ") >/dev/null 2>&1; then printf 'W:%s=1\\n' " + shellQuote(a.id) + "; else printf 'W:%s=0\\n' " + shellQuote(a.id) + "; fi")
+      checks.push("if (" + a.when + ") >/dev/null 2>&1; then printf 'W:%s=1\\n' " + shellQuote(a.id) + "; else printf 'W:%s=0\\n' " + shellQuote(a.id) + "; fi")
     }
     if (a.checked) {
-      lines.push("if (" + a.checked + ") >/dev/null 2>&1; then printf 'C:%s=1\\n' " + shellQuote(a.id) + "; else printf 'C:%s=0\\n' " + shellQuote(a.id) + "; fi")
+      checks.push("if (" + a.checked + ") >/dev/null 2>&1; then printf 'C:%s=1\\n' " + shellQuote(a.id) + "; else printf 'C:%s=0\\n' " + shellQuote(a.id) + "; fi")
     }
     if (a.disabled) {
-      lines.push("if (" + a.disabled + ") >/dev/null 2>&1; then printf 'D:%s=1\\n' " + shellQuote(a.id) + "; else printf 'D:%s=0\\n' " + shellQuote(a.id) + "; fi")
+      checks.push("if (" + a.disabled + ") >/dev/null 2>&1; then printf 'D:%s=1\\n' " + shellQuote(a.id) + "; else printf 'D:%s=0\\n' " + shellQuote(a.id) + "; fi")
     }
   }
+  if (checks.length === 0) return ""
+  var workers = typeof workerCount === "number" && workerCount >= 1 ? Math.floor(workerCount) : 8
+  if (workers === 1 || checks.length < 16) return checks.join("\n")
+  if (workers > checks.length) workers = checks.length
+  var buckets = []
+  for (var b = 0; b < workers; b++) buckets.push([])
+  for (var k = 0; k < checks.length; k++) buckets[k % workers].push(checks[k])
+  var lines = [
+    "_d=$(mktemp -d) || exit 1",
+    "trap 'rm -rf \"$_d\"' EXIT TERM INT"
+  ]
+  for (var w = 0; w < workers; w++) {
+    lines.push("{\n" + buckets[w].join("\n") + "\n} >\"$_d/" + w + "\" &")
+  }
+  lines.push("wait")
+  lines.push("cat \"$_d\"/*")
   return lines.join("\n")
 }
 
@@ -169,20 +250,47 @@ function looksLikeMath(raw) {
   return false
 }
 
+var WEB_TLDS = {
+  com: 1, org: 1, net: 1, io: 1, dev: 1, app: 1, ai: 1, co: 1, me: 1, tv: 1,
+  gg: 1, xyz: 1, info: 1, biz: 1, so: 1, to: 1, cc: 1, fm: 1, ly: 1, edu: 1,
+  gov: 1, mil: 1, int: 1, uk: 1, us: 1, ca: 1, au: 1, de: 1, fr: 1, nl: 1,
+  se: 1, no: 1, dk: 1, fi: 1, es: 1, it: 1, pt: 1, ch: 1, at: 1, be: 1,
+  ie: 1, pl: 1, cz: 1, jp: 1, kr: 1, cn: 1, in: 1, br: 1, mx: 1, nz: 1,
+  sg: 1, eu: 1, wiki: 1, cloud: 1, site: 1, page: 1, tech: 1, studio: 1,
+  design: 1, blog: 1, news: 1, social: 1, tools: 1, shop: 1, store: 1,
+  live: 1, online: 1, space: 1, world: 1, docs: 1, guide: 1, pro: 1,
+  one: 1, link: 1, chat: 1, run: 1, work: 1, team: 1, email: 1, host: 1,
+  local: 1, localhost: 1
+}
+
+function isValidIpv4(host) {
+  var parts = host.split(".")
+  if (parts.length !== 4) return false
+  for (var i = 0; i < 4; i++) {
+    if (!/^\d{1,3}$/.test(parts[i])) return false
+    var n = Number(parts[i])
+    if (n < 0 || n > 255) return false
+  }
+  return true
+}
+
 function looksLikeUrl(raw) {
   var q = String(raw || "").trim()
+  if (!q || /\s/.test(q)) return false
   if (/^https?:\/\/\S+$/i.test(q)) return true
-  if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(:\d+)?(\/\S*)?$/.test(q) && !/\s/.test(q)) {
-    var tld = q.split("/")[0].split(":")[0].split(".").pop().toLowerCase()
-    var knownFileExts = {
-      txt: 1, md: 1, json: 1, jsonc: 1, js: 1, ts: 1, py: 1, qml: 1, sh: 1,
-      lua: 1, toml: 1, yaml: 1, yml: 1, css: 1, html: 1, xml: 1, log: 1,
-      conf: 1, ini: 1, rs: 1, go: 1, c: 1, cpp: 1, h: 1, pdf: 1, png: 1,
-      jpg: 1, jpeg: 1, svg: 1, zip: 1, tar: 1, gz: 1
-    }
-    return !knownFileExts[tld]
-  }
-  return false
+  if (/^localhost(:\d+)?(\/\S*)?$/i.test(q)) return true
+  var hostPortPath = q.match(/^([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)(:\d{1,5})?(\/\S*)?$/)
+  if (!hostPortPath) return false
+  var host = hostPortPath[1]
+  var hasPort = !!hostPortPath[2]
+  var hasPath = !!hostPortPath[3]
+  if (isValidIpv4(host)) return hasPort || hasPath || host.indexOf("127.") === 0
+  if (host.indexOf(".") < 0) return false
+  var lower = host.toLowerCase()
+  var tld = lower.split(".").pop()
+  if (lower.indexOf("www.") === 0 && /^[a-z]{2,24}$/.test(tld)) return true
+  if ((hasPort || hasPath) && /^[a-z]{2,24}$/.test(tld)) return true
+  return !!WEB_TLDS[tld]
 }
 
 var WEB_SHORTCUTS = {
@@ -368,15 +476,27 @@ function scoreText(label, haystack, query) {
     return -1
   }
 
-  // Multi-term: every term must match via substring, subsequence, or typo
+  // Multi-term: every term must match via substring, subsequence, or 1-edit typo
   var total = 0
+  var lWordsMulti = null
   for (var i = 0; i < terms.length; i++) {
     var term = terms[i]
     if (!term) continue
     if (l.indexOf(term) >= 0) total += 2000
     else if (h.indexOf(term) >= 0) total += 1200
     else if (term.length >= 3 && isSubsequence(term, l)) total += 700
-    else return -1
+    else if (term.length >= 3) {
+      if (lWordsMulti === null) lWordsMulti = l.split(/[^a-z0-9]+/)
+      var typoHit = false
+      for (var mwi = 0; mwi < lWordsMulti.length; mwi++) {
+        if (lWordsMulti[mwi] && isWithinOneTypo(term, lWordsMulti[mwi])) {
+          typoHit = true
+          break
+        }
+      }
+      if (!typoHit) return -1
+      total += 500
+    } else return -1
   }
   return 4000 + total - l.length
 }
@@ -410,10 +530,13 @@ function matchWindowForApp(desktopId, appName, openWindows) {
     var w = openWindows[i]
     var cls = String(w.appClass || "").toLowerCase()
     var initCls = String(w.initialClass || "").toLowerCase()
+    var clsTail = cls.split(".").pop()
+    var initTail = initCls.split(".").pop()
     var normCls = cls.replace(/[^a-z0-9]/g, "")
     var normInit = initCls.replace(/[^a-z0-9]/g, "")
     if (!cls && !initCls) continue
     if (cls === idLower || initCls === idLower || cls === tail || initCls === tail) return w
+    if (tail && tail.length >= 2 && (clsTail === tail || initTail === tail)) return w
     if (normId && (normCls === normId || normInit === normId)) return w
     if (normName && (normCls === normName || normInit === normName)) return w
     // Web apps (chrome-example.com__-Default)

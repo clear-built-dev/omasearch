@@ -6,9 +6,9 @@ Unified Alfred + Raycast-inspired search palette and top-bar widget for [Omarchy
 
 - **Unified search:** Search apps, open Hyprland windows, files & folders, Omarchy menu actions, calculator expressions, and web searches from a single bar.
 - **Smart app focusing:** Pressing `Enter` on an already-running app focuses its existing Hyprland window; `Shift+Enter` opens a new window.
-- **File & folder search:** Live home search with `fd` plus whole-system fallback with `plocate`.
+- **File & folder search:** Live home search with `fd` plus whole-system fallback with `plocate` (preserving folder detection and skipping stale deleted entries).
 - **Path browser:** Start with `/` or `~/` to browse directories, using `Tab` to autocomplete into folders.
-- **File content search:** Prefix with `? ` to search file contents across `$HOME` with `rg`.
+- **File content search:** Prefix with `? ` to search file contents across `$HOME` with `rg`; opening a match jumps straight to the matching line in supported editors (`nvim`, `vim`, `vi`, `nano`, `micro`, `hx`, `helix`, `zed`, `subl`, `code`/`codium`/`cursor`, `emacs`).
 - **Calculator & history:** Inline math, unit, and currency evaluation via `qalc` plus instant date/epoch queries (`now to unix`, `unix 1700000000`, `7 days from now`). Type `=` alone to browse recent calculations.
 - **Live Omarchy menu integration:** Indexes Omarchy menu actions with live `when:` visibility and `✓` checked states, confirmation dialogs for destructive power/window actions, plus quick access to Clipboard History, Emoji & Symbols, Theme Switcher, Background Switcher, and Omarchy Menu.
 - **Learned habits & history:** Tracks frecency, learned query-to-item pins, and search history (`Up` on an empty bar).
@@ -65,13 +65,21 @@ Reload Hyprland (`hyprctl reload`) and, if you added the bar widget for the firs
 | `Alt + Enter` | Quick secondary action (Reveal in Folio, Open Terminal Here, Run in Background, Copy Equation) |
 | `Tab` / `Ctrl + K` | Open Action Drawer (or autocomplete folder in path mode on `Tab`) |
 | `Ctrl + 1`..`9` | Activate result 1–9 immediately |
-| `Ctrl + C` / `Ctrl + Shift + C` | Copy primary path, result, URL, or command and dismiss |
+| `Ctrl + C` / `Ctrl + Shift + C` | Copy primary path, result, URL, or command (or the selected action target inside the Action Drawer) and dismiss |
 | `Up` / `Down` / `Ctrl + P` / `Ctrl + N` | Navigate results (`Up` when empty recalls search history; `Down` when empty shows suggestions) |
 | `Esc` | Close drawer / Clear query / Dismiss |
 
 ## Requirements
 
 Uses standard Omarchy tools (`omarchy-shell`, Hyprland `hyprctl`, `fd`, `plocate`, `qalc`, `rg`, `wl-copy`, `folio`, `xdg-open`, `python3`).
+
+## Development & Tests
+
+```bash
+node --test tests/omasearch.test.js
+omarchy plugin validate .
+omarchy agent look plugin .
+```
 
 ## License
 

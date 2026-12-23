@@ -26,6 +26,8 @@
   },
   "results.emptyTitle": "No matching results",
   "results.emptyHint": "Try ' for files, / for path, w for windows, = for calc, ? for grep, > to run",
+  "calc.emptyTitle": "No recent calculations",
+  "calc.emptyHint": "Type an expression like = 100 usd to eur or = now to unix",
   "tips.strip": "' files  ·  / path  ·  w windows  ·  = calc  ·  ? grep  ·  > run  ·  ↑ history  ·  ^1–9 pick",
   "footer.main": "⏎ Open/Focus  ⇧⏎ New  ⇥/^K Actions  ⌥⏎ Reveal  ^1–9 Pick  ^C Copy",
   "footer.actions": "⏎ Run action   ⇥ / Esc Back to results",
