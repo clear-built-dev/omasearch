@@ -560,6 +560,22 @@ function fileIconFor(name, isDir) {
   return "󰈔"
 }
 
+var GREP_RESULT_LIMIT = 30
+var GREP_SNIPPET_LIMIT = 140
+
+// Parses one `rg --no-heading --line-number` line ("path:line:text").
+// Returns null for lines that don't match that shape.
+function parseGrepLine(line) {
+  if (!line) return null
+  var c1 = line.indexOf(":")
+  if (c1 <= 0) return null
+  var c2 = line.indexOf(":", c1 + 1)
+  if (c2 <= c1) return null
+  var snippet = line.slice(c2 + 1).trim()
+  if (snippet.length > GREP_SNIPPET_LIMIT) snippet = snippet.slice(0, GREP_SNIPPET_LIMIT) + "…"
+  return { path: line.slice(0, c1), line: line.slice(c1 + 1, c2), snippet: snippet }
+}
+
 function buildActionsForItem(item, strings) {
   if (!item) return []
   var actions = []

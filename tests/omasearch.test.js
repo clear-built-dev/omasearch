@@ -13,7 +13,7 @@ function loadSearchLib() {
   code = code.replace(/^\.pragma library\s*/m, "");
   return new Function(
     code +
-      "\nreturn { stripJsonc, parseMenuActions, buildGuardScript, shellQuote, isDestructiveAction, builtInCommands, tryInstantDateCalc, looksLikeMath, looksLikeUrl, parseQuery, shortenPath, parentDir, baseName, isSubsequence, isWithinOneTypo, scoreText, learnedBonus, frecencyBonus, matchWindowForApp, fileIconFor, buildActionsForItem, WEB_SHORTCUTS };"
+      "\nreturn { stripJsonc, parseMenuActions, buildGuardScript, shellQuote, isDestructiveAction, builtInCommands, tryInstantDateCalc, looksLikeMath, looksLikeUrl, parseQuery, shortenPath, parentDir, baseName, isSubsequence, isWithinOneTypo, scoreText, learnedBonus, frecencyBonus, matchWindowForApp, fileIconFor, buildActionsForItem, parseGrepLine, GREP_RESULT_LIMIT, GREP_SNIPPET_LIMIT, WEB_SHORTCUTS };"
   )();
 }
 
@@ -324,5 +324,46 @@ describe("plugin manifest, i18n, and UI safety", () => {
     assert.match(qml, /plocate -i -l 40 -0 --/);
     assert.match(qml, /function launchEditorAtLine\(/);
     assert.match(qml, /if \(root\.actionsOpen\)/);
+  });
+
+  it("streams rg output with a column cap and stops at the result limit", () => {
+    const rgBlock = qml.match(/Process \{\s*id: rgProc[\s\S]*?\n  \}\n/)[0];
+    assert.match(rgBlock, /SplitParser/);
+    assert.doesNotMatch(rgBlock, /StdioCollector/);
+    assert.match(rgBlock, /GREP_RESULT_LIMIT\) rgProc\.running = false/);
+    assert.match(qml, /"--max-columns", "200", "--max-columns-preview"/);
+  });
+
+  it("passes saved history to the state writer over stdin, not argv", () => {
+    const writer = qml.match(/Process \{\s*id: stateWriter[\s\S]*?\n  \}\n/)[0];
+    assert.match(writer, /stdinEnabled: true/);
+    assert.match(writer, /sys\.stdin\.buffer\.read\(\)/);
+    assert.match(writer, /root\.statePath\n    \]/);
+    assert.doesNotMatch(writer, /sys\.argv\[2\]/);
+    assert.doesNotMatch(qml, /execArgv\(\[\s*"python3"/);
+  });
+});
+
+describe("parseGrepLine", () => {
+  it("parses path, line number, and snippet", () => {
+    assert.deepEqual(api.parseGrepLine("/home/u/a.txt:12:  hello: world  "), {
+      path: "/home/u/a.txt",
+      line: "12",
+      snippet: "hello: world",
+    });
+  });
+
+  it("rejects lines without path and line separators", () => {
+    assert.equal(api.parseGrepLine(""), null);
+    assert.equal(api.parseGrepLine("no separators"), null);
+    assert.equal(api.parseGrepLine(":12:text"), null);
+    assert.equal(api.parseGrepLine("/a.txt:only-one"), null);
+  });
+
+  it("truncates long snippets", () => {
+    const hit = api.parseGrepLine(`/a.txt:1:${"x".repeat(500)}`);
+    assert.equal(hit.snippet.length, api.GREP_SNIPPET_LIMIT + 1);
+    assert.ok(hit.snippet.endsWith("…"));
+    assert.equal(api.GREP_RESULT_LIMIT, 30);
   });
 });

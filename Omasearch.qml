@@ -490,58 +490,88 @@ Item {
     }
   }
 
+  // Streams rg output line by line and stops the process once the result
+  // limit is reached, so a broad search never buffers its full output.
   Process {
     id: rgProc
     property int mySerial: 0
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        grepTimeout.stop()
+    property var collected: []
+    stdout: SplitParser {
+      onRead: function(data) {
         if (rgProc.mySerial !== root.searchSerial) return
-        var lines = String(text || "").split("\n")
-        var out = []
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i]
-          if (!line) continue
-          var c1 = line.indexOf(":")
-          if (c1 <= 0) continue
-          var c2 = line.indexOf(":", c1 + 1)
-          if (c2 <= c1) continue
-          var filePath = line.slice(0, c1)
-          var lineNum = line.slice(c1 + 1, c2)
-          var snippet = line.slice(c2 + 1).trim()
-          if (snippet.length > 140) snippet = snippet.slice(0, 140) + "…"
-          out.push({ path: filePath, line: lineNum, snippet: snippet })
-          if (out.length >= 30) break
-        }
-        root.grepResults = out
-        root.rebuildDisplay()
+        if (rgProc.collected.length >= OmasearchSearch.GREP_RESULT_LIMIT) return
+        var hit = OmasearchSearch.parseGrepLine(data)
+        if (!hit) return
+        var next = rgProc.collected.slice()
+        next.push(hit)
+        rgProc.collected = next
+        if (next.length >= OmasearchSearch.GREP_RESULT_LIMIT) rgProc.running = false
       }
+    }
+    onExited: function(exitCode, exitStatus) {
+      if (rgProc.mySerial !== root.searchSerial) return
+      root.grepResults = rgProc.collected
+      root.rebuildDisplay()
     }
   }
 
-  function persistState() {
-    var payload = JSON.stringify({
-      frecency: root.frecencyMap,
-      learned: root.learnedMap,
-      history: root.searchHistory,
-      calcHistory: root.calcHistory
-    })
-    Util.execArgv([
+  // History is handed to the writer over stdin, never argv, so it does not
+  // show up in process listings.
+  property bool stateSaveQueued: false
+
+  Process {
+    id: stateWriter
+    property string payload: ""
+    stdinEnabled: true
+    command: [
       "python3", "-c",
       "import os, sys, tempfile\n" +
-      "path, data = sys.argv[1], sys.argv[2]\n" +
+      "path = sys.argv[1]\n" +
+      "data = sys.stdin.buffer.read()\n" +
+      "if not data:\n" +
+      "  sys.exit(1)\n" +
       "d = os.path.dirname(path)\n" +
       "os.makedirs(d, exist_ok=True)\n" +
       "fd, tmp = tempfile.mkstemp(dir=d, prefix='.omasearch-')\n" +
       "try:\n" +
       "  os.chmod(tmp, 0o600)\n" +
-      "  os.write(fd, data.encode('utf-8'))\n" +
-      "finally:\n" +
-      "  os.close(fd)\n" +
-      "os.replace(tmp, path)\n",
-      root.statePath, payload
-    ])
+      "  with os.fdopen(fd, 'wb') as f:\n" +
+      "    f.write(data)\n" +
+      "  os.replace(tmp, path)\n" +
+      "except BaseException:\n" +
+      "  try:\n" +
+      "    os.unlink(tmp)\n" +
+      "  except OSError:\n" +
+      "    pass\n" +
+      "  raise\n",
+      root.statePath
+    ]
+    onStarted: {
+      write(payload)
+      payload = ""
+      stdinEnabled = false
+    }
+    onExited: function(exitCode, exitStatus) {
+      stdinEnabled = true
+      if (root.stateSaveQueued) {
+        root.stateSaveQueued = false
+        root.persistState()
+      }
+    }
+  }
+
+  function persistState() {
+    if (stateWriter.running) {
+      root.stateSaveQueued = true
+      return
+    }
+    stateWriter.payload = JSON.stringify({
+      frecency: root.frecencyMap,
+      learned: root.learnedMap,
+      history: root.searchHistory,
+      calcHistory: root.calcHistory
+    })
+    stateWriter.running = true
   }
 
   function recordUsage(item) {
@@ -678,9 +708,11 @@ Item {
       if (q.term.length >= 2) {
         rgProc.running = false
         rgProc.mySerial = serial
+        rgProc.collected = []
         rgProc.command = [
           "rg", "--no-heading", "--line-number", "--smart-case",
           "--max-count", "2", "--max-filesize", "512K", "--max-depth", "5",
+          "--max-columns", "200", "--max-columns-preview",
           "--glob", "!.git", "--glob", "!node_modules", "--glob", "!.cache",
           "--", q.term, root.homeDir
         ]

@@ -117,7 +117,7 @@ Uses standard Omarchy desktop tools:
 
 ## Data & Security Notes
 
-- **Local state only:** Frecency, learned query pins, search history, and calculation history are stored in `~/.local/state/omarchy/clearbuilt-omasearch-state.json` via randomized temp files (`0600`) and atomic rename. No telemetry or background network calls.
+- **Local state only:** Frecency, learned query pins, search history, and calculation history are stored in `~/.local/state/omarchy/clearbuilt-omasearch-state.json` via randomized temp files (`0600`) and atomic rename. State is handed to the writer over stdin, so history never appears in process listings. No telemetry or background network calls.
 - **Plain-text rendering:** All displayed QML `Text` elements use `textFormat: Text.PlainText` so untrusted filenames, window titles, or snippets cannot trigger rich-text parsing.
 - **Shell execution:** Runs `bash` only for Omarchy's own `omarchy-menu.jsonc` `when:`/`checked:`/`disabled:` guards, user-typed `> ` commands, `plocate` directory checks, and jumping to a matching line in the configured editor. Destructive window/system actions prompt for confirmation first.
 
